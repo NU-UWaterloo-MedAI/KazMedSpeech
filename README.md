@@ -28,8 +28,10 @@ alignment, second recognition pass and fusion, de-identification and metadata la
 
 - Whisper and MMS training, all Hugging Face benchmarks, the term metric: Python 3.10,
   PyTorch 2.8.0, Transformers 4.48.0.
-- OmniASR training and benchmark: `omnilingual-asr` with fairseq2 (Python 3.12). The dataset and
-  model asset cards in `omniasr/fairseq2_cards/` go into the package's `cards/` directories.
+- OmniASR training and benchmark: omnilingual-asr 0.2.0, fairseq2 0.8.1, PyTorch 2.9.1
+  (Python 3.12). The dataset and model asset cards in `omniasr/fairseq2_cards/` go into the
+  package's `cards/` directories.
+- Error rates: jiwer 4.0.0 (via Hugging Face evaluate 0.4.6 in the Hugging Face benchmarks).
 
 ## Reproducing the validation
 
