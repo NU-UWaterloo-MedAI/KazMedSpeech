@@ -1,0 +1,13 @@
+# data, models and outputs never go into this repository
+data/
+checkpoints/
+final_checkpoints/
+results*/
+logs/
+*.parquet
+*.flac
+*.wav
+*.pt
+*.safetensors
+__pycache__/
+*.pyc

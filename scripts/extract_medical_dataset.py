@@ -1,0 +1,119 @@
+#!/usr/bin/env python
+"""Extract batyrme/medical-speech-dataset parquet -> FLAC files + trainer manifests.
+
+One extraction serves everything downstream:
+  * bench slices (med_test / med_dev) for all three model benches,
+  * Stage-2 TRAINING manifests in the exact Whisper-trainer JSONL shape
+    ({"source": {audio_local_path, text, duration, ...}}) our trainers read,
+  * enrichment metadata (episode, code-switch flag, medical_notations, domain)
+    kept inside `source` for slicing and the medical-term error metric.
+
+Audio: parquet embeds 16kHz mono WAV bytes -> re-encoded FLAC (~half the disk).
+`audio_local_path` is ABSOLUTE (trainers get a startswith("/") branch at Stage-2).
+Resumable: existing FLACs are skipped. Parallel (default 16 workers), no GPU.
+
+Run:  /scratch/rakhat_meiramov/miniconda3/envs/whisper/bin/python \
+        extract_medical_dataset.py [--splits train dev test] [--workers 16]
+"""
+from __future__ import annotations
+
+import argparse
+import glob
+import io
+import json
+import os
+from multiprocessing import Pool
+from pathlib import Path
+
+import numpy as np
+import pyarrow.parquet as pq
+import soundfile as sf
+
+HF_DATA = Path("/scratch/rakhat_meiramov/medscribe_asr/data/medical/hf/data")
+OUT = Path("/scratch/rakhat_meiramov/medscribe_asr/data/medical")
+META_COLS = ["transcription", "duration", "episode", "medical_notations",
+             "medical_domain", "dominant_language", "is_code_switched_russian"]
+
+
+def encode_one(args):
+    """Decode WAV bytes -> write FLAC. Runs in worker."""
+    wav_bytes, out_path = args
+    try:
+        if os.path.exists(out_path):
+            return True
+        y, sr = sf.read(io.BytesIO(wav_bytes), dtype="float32", always_2d=False)
+        if y.ndim > 1:
+            y = y.mean(axis=1)
+        tmp = out_path + ".tmp"
+        sf.write(tmp, y, sr, format="FLAC", subtype="PCM_16")
+        os.replace(tmp, out_path)
+        return True
+    except Exception as e:
+        print(f"  ! {out_path}: {e}")
+        return False
+
+
+def extract_split(split, workers):
+    files = sorted(glob.glob(str(HF_DATA / f"{split}-*.parquet")))
+    audio_dir = OUT / "audio" / split
+    audio_dir.mkdir(parents=True, exist_ok=True)
+    man_dir = OUT / "manifests"
+    man_dir.mkdir(parents=True, exist_ok=True)
+    man_path = man_dir / f"{split}.jsonl"
+    tmp_man = man_path.with_suffix(".jsonl.tmp")
+
+    n = 0
+    n_fail = 0
+    dur_sum = 0.0
+    with open(tmp_man, "w", encoding="utf-8") as mf:
+        for f in files:
+            pf = pq.ParquetFile(f)
+            for batch in pf.iter_batches(batch_size=256, columns=["audio"] + META_COLS):
+                metas = {c: batch.column(c).to_pylist() for c in META_COLS}
+                audios = batch.column("audio").to_pylist()   # {'bytes':..., 'path':...}
+                jobs, rows = [], []
+                for i, a in enumerate(audios):
+                    uid = f"{split}_{n + i:06d}"
+                    out_path = str(audio_dir / f"{uid}.flac")
+                    jobs.append((a["bytes"], out_path))
+                    rows.append({
+                        "source": {
+                            "audio_local_path": out_path,
+                            "text": metas["transcription"][i],
+                            "duration": round(float(metas["duration"][i]), 2),
+                            "episode": metas["episode"][i],
+                            "medical_notations": metas["medical_notations"][i],
+                            "medical_domain": metas["medical_domain"][i],
+                            "dominant_language": metas["dominant_language"][i],
+                            "is_code_switched_russian": bool(metas["is_code_switched_russian"][i]),
+                        }
+                    })
+                with Pool(workers) as pool:
+                    ok = pool.map(encode_one, jobs, chunksize=16)
+                for row, good in zip(rows, ok):
+                    if good:
+                        mf.write(json.dumps(row, ensure_ascii=False) + "\n")
+                        dur_sum += row["source"]["duration"]
+                    else:
+                        n_fail += 1
+                n += len(audios)
+            print(f"  {split}: {n} clips processed ({dur_sum/3600:.1f} h) [{Path(f).name}]")
+    os.replace(tmp_man, man_path)
+    print(f"DONE {split}: {n - n_fail} ok / {n_fail} failed, {dur_sum/3600:.1f} h -> {man_path}")
+    return {"split": split, "clips": n - n_fail, "failed": n_fail, "hours": round(dur_sum / 3600, 2)}
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--splits", nargs="+", default=["test", "dev", "train"],
+                    help="order matters: test/dev first so benches unblock before train finishes")
+    ap.add_argument("--workers", type=int, default=16)
+    args = ap.parse_args()
+
+    stats = [extract_split(s, args.workers) for s in args.splits]
+    (OUT / "manifests" / "extract_stats.json").write_text(json.dumps(stats, indent=2))
+    print("\nAll done:", stats)
+
+
+if __name__ == "__main__":
+    main()

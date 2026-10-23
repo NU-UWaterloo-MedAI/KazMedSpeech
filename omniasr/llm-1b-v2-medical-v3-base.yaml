@@ -1,0 +1,72 @@
+# medscribe Stage-2 (medical): OmniASR LLM-1B on the 154.4h medical corpus.
+# Two uses, switched by model.name:
+#   O3 (staged->medical):  model.name = "medscribe_stage1_llm1b"   (init = O1 best)
+#   O2 (base->medical):    model.name = "omniASR_LLM_1B_v2"        (init = released)
+# Recipe mirrors the W3 pilot lessons: short schedule, gentle LR, medical-only data,
+# select on medical dev (parquet corpus=med split=dev = the episode-disjoint med_dev).
+# Step budget: ~2880s audio/step (2.88M elements x 8 ranks x grad-acc 2)
+# -> ~190 steps/epoch of 154.4h; 1000 steps ~ 5 epochs (W3 plateaued at ~3.4).
+
+model:
+  name: "omniASR_LLM_1B_v2"
+
+dataset:
+  name: "medscribe_medical_v3_asr"
+  train_split: "train"
+  valid_split: "dev"
+  storage_mode: "MIXTURE_PARQUET"
+  task_mode: "ASR"
+  mixture_parquet_storage_config:
+    dataset_summary_path: "/scratch/rakhat_meiramov/medscribe_asr/data/omniasr_medical_v3/medscribe_medical_distribution.tsv"
+    beta_corpus: 1.0
+    beta_language: 1.0
+    fragment_loading:
+      cache: True
+  asr_task_config:
+    min_audio_len: 32_000
+    max_audio_len: 960_000
+    max_num_elements: 2_880_000
+    batch_shuffle_window: 1
+    normalize_audio: true
+    example_shuffle_window: 10000
+    spec_aug_p: 0.5
+    spec_aug_freq_mask_param: 80
+    spec_aug_time_mask_param: 80
+
+tokenizer:
+  name: "omniASR_tokenizer_written_v2"
+
+optimizer:
+  config:
+    lr: 5e-06                       # stage-2 touch-up on an adapted model (O1 used 1e-5)
+    weight_decay: 0.05
+
+lr_scheduler:
+  name: "tri_stage"
+  config:
+    stage_ratio: [0.05, 0.35, 0.6]
+    start_lr_scale: 0.01
+    final_lr_scale: 0.05
+
+trainer:
+  data_parallelism: "fsdp"
+  fsdp:
+    granularity: "stack"
+    version: "v1"
+    fp32_reduce: false
+  freeze_encoder_for_n_steps: 270
+  mixed_precision:
+    dtype: "torch.bfloat16"
+  grad_accumulation:
+    num_batches: 2
+
+regime:
+  num_steps: 900
+  validate_every_n_steps: 100
+  validate_after_n_steps: 100
+  checkpoint_every_n_steps: 100
+  checkpoint_after_n_steps: 100
+  publish_metrics_every_n_steps: 50
+  publish_metrics_after_n_steps: 50
+  keep_best_n_checkpoints: 3
+  keep_last_n_checkpoints: 2
