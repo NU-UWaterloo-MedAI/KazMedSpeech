@@ -3,7 +3,7 @@
 
   recorded  (default)  train (corpus v3, 31,891 clips) / dev / test (consensus references)
                        audio = 16 kHz mono 16-bit PCM WAV (as described in Data Records)
-                       fields: audio, transcription, duration, episode, medical_notations,
+                       fields: audio, transcription, duration, medical_notations,
                                medical_domain, dominant_language, is_code_switched_russian
   synthetic            train / dev / test_matched / test_unseen_speakers
                        audio = 24 kHz as generated (RakhatM/kk-ru-pharma-tts parquet)
@@ -12,6 +12,7 @@
 
 usage:  build_release_repo.py --dry-run          # build 3 rows per split locally, print schema
         build_release_repo.py --push             # build everything and push (private)
+        build_release_repo.py --push --only recorded   # rebuild and push one subset
 """
 import argparse
 import io
@@ -37,7 +38,6 @@ REC_FEATURES = Features({
     "audio": Audio(sampling_rate=16000),
     "transcription": Value("string"),
     "duration": Value("float32"),
-    "episode": Value("string"),
     "medical_notations": Value("string"),
     "medical_domain": Value("string"),
     "dominant_language": Value("string"),
@@ -60,7 +60,6 @@ def recorded_rows(path, limit=None):
                 "audio": {"bytes": buf.getvalue(), "path": Path(s["audio_local_path"]).with_suffix(".wav").name},
                 "transcription": s["text"],
                 "duration": round(len(y) / sr, 2),
-                "episode": s.get("episode") or "",
                 "medical_notations": s.get("medical_notations") or "",
                 "medical_domain": s.get("medical_domain") or "",
                 "dominant_language": s.get("dominant_language") or "",
@@ -95,26 +94,33 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--push", action="store_true")
+    ap.add_argument("--only", choices=["recorded", "synthetic"])
     a = ap.parse_args()
     limit = 3 if a.dry_run else None
-    rec, syn = build_recorded(limit), build_synthetic(limit)
+    rec = build_recorded(limit) if a.only != "synthetic" else None
+    syn = build_synthetic(limit) if a.only != "recorded" else None
     for name, dd in (("recorded", rec), ("synthetic", syn)):
+        if dd is None:
+            continue
         print(f"== {name}: " + ", ".join(f"{k} {len(v)}" for k, v in dd.items()))
         print("   features:", {k: str(v) for k, v in dd[next(iter(dd))].features.items()})
-    if a.dry_run:
+    if a.dry_run and rec is not None:
         r = rec["test"][0]
         print("   sample recorded/test:", {k: (v if k != "audio" else f"{v['sampling_rate']} Hz, {len(v['array'])} samples")
                                           for k, v in r.items()})
+    if a.dry_run and syn is not None:
         s = syn["test_unseen_speakers"][0]
         print("   sample synthetic/test_unseen_speakers:", {k: (v if k != "audio" else f"{v['sampling_rate']} Hz")
                                                            for k, v in s.items()})
-    if a.push:
+    if a.push and rec is not None:
         rec.push_to_hub(REPO, config_name="recorded", set_default=True, private=True, token=TOKEN,
                         max_shard_size="500MB", commit_message="recorded subset")
         print("pushed recorded", flush=True)
+    if a.push and syn is not None:
         syn.push_to_hub(REPO, config_name="synthetic", private=True, token=TOKEN,
                         max_shard_size="500MB", commit_message="synthetic subset")
         print("pushed synthetic", flush=True)
+    if a.push:
         print("DONE", flush=True)
 
 
