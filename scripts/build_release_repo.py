@@ -17,6 +17,7 @@ usage:  build_release_repo.py --dry-run          # build 3 rows per split locall
 import argparse
 import io
 import json
+import re
 import os
 from pathlib import Path
 
@@ -30,7 +31,7 @@ from datasets import Audio, Dataset, DatasetDict, Features, Value
 R = Path("/scratch/rakhat_meiramov/medscribe_asr")
 MAN = R / "data" / "medical" / "manifests"
 TTS = R / "data" / "tts" / "hf" / "data"
-REPO = "RakhatM/kk-ru-medical-speech"
+REPO = "issai/kk-ru-medical-speech"
 TOKEN = os.environ.get("HF_TOKEN")
 
 REC_SPLITS = {"train": MAN / "train_v3.jsonl", "dev": MAN / "dev_consensus.jsonl", "test": MAN / "test_consensus.jsonl"}
@@ -74,6 +75,18 @@ def build_recorded(limit=None):
         for name, p in REC_SPLITS.items()})
 
 
+# Label fix: the Russian template "Принимайте <drug> три раза в день" was generated under the Kazakh
+# prompt and labelled `kaz` (330 clips). It is Russian, or code-switched when the drug name is Kazakh.
+RU_TEMPLATE = re.compile(r"^Принимайте .+ три раза в день$")
+KAZAKH_LETTERS = set("әғқңөұүһіӘҒҚҢӨҰҮҺІ")
+
+
+def fix_lang_label(text, label):
+    if label == "kaz" and RU_TEMPLATE.match(text):
+        return "mixed" if any(c in KAZAKH_LETTERS for c in text) else "rus"
+    return label
+
+
 def build_synthetic(limit=None):
     out = {}
     for name, src in TTS_SPLITS.items():
@@ -84,6 +97,8 @@ def build_synthetic(limit=None):
         ds = ds.rename_columns({"text": "transcription", "duration_seconds": "duration"})
         ds = ds.map(lambda b: {"duration": [round(x, 2) for x in b["duration"]]}, batched=True)
         ds = ds.cast_column("duration", Value("float32"))                 # same type as `recorded`
+        ds = ds.map(lambda b: {"lang_label": [fix_lang_label(t, l) for t, l in zip(b["transcription"], b["lang_label"])]},
+                    batched=True)
         cols = ["clip_id", "audio", "transcription", "duration", "drug", "lang_code", "lang_label",
                 "voice", "gender", "emotion", "rendering"]
         out[name] = ds.select_columns(cols)
