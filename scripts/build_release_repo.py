@@ -31,7 +31,7 @@ from datasets import Audio, Dataset, DatasetDict, Features, Value
 R = Path("/scratch/rakhat_meiramov/medscribe_asr")
 MAN = R / "data" / "medical" / "manifests"
 TTS = R / "data" / "tts" / "hf" / "data"
-REPO = "issai/kk-ru-medical-speech"
+REPO = "NU-UWaterloo-MedAI/KazMedSpeech"
 TOKEN = os.environ.get("HF_TOKEN")
 
 REC_SPLITS = {"train": MAN / "train_v3.jsonl", "dev": MAN / "dev_consensus.jsonl", "test": MAN / "test_consensus.jsonl"}

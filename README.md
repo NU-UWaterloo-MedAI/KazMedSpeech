@@ -1,10 +1,10 @@
-# Kazakh–Russian medical speech corpus: code
+# KazMedSpeech: code
 
-Code accompanying the Kazakh–Russian medical speech corpus (paper in preparation for
+Code accompanying KazMedSpeech, a Kazakh medical speech corpus with Kazakh–Russian code-switching (paper in preparation for
 *Scientific Data*). **Private draft.** Paths are currently set for our cluster
 (`/scratch/rakhat_meiramov/...`) and will be made configurable before release.
 
-Dataset: `RakhatM/kk-ru-medical-speech` on the Hugging Face Hub (private draft), with two subsets,
+Dataset: `NU-UWaterloo-MedAI/KazMedSpeech` on the Hugging Face Hub (private draft), with two subsets,
 `recorded` and `synthetic`.
 
 ## What is here, by paper section
