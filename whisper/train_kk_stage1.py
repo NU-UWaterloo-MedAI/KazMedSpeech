@@ -1,7 +1,14 @@
-"""medscribe Stage-1 (clean): Whisper large-v3-turbo finetuned on Kazakh (KSC2) with
-capped ru/en rehearsal (retain Russian for kk-ru code-switch + English for foreign/medical
-terms). No augmentation — that's a later clean-vs-aug ablation. Standard per-language Whisper
-token selection kept; wandb logging kept. Launch with torchrun (exclude faulted GPU index 1).
+"""Whisper trainer. Stage 1 (Kazakh baseline): Whisper large-v3-turbo finetuned on Kazakh (KSC2)
+with capped ru/en rehearsal (retain Russian for kk-ru code-switch + English for foreign/medical
+terms). No augmentation. Standard per-language Whisper token selection; wandb logging
+(WANDB_MODE=offline works without an account). Launch with torchrun.
+
+The same trainer runs the fine-tuning on KazMedSpeech: point TRAIN_FILE_KK / EVAL_FILE_KK at the
+manifests written by scripts/extract_medical_dataset.py (see scripts/launch_medical_v3.sh).
+
+Paths (see "Paths" in the README): manifests of the stage-1 corpora are read from
+$STAGE1_MANIFEST_DIR, their relative audio paths resolve under $STAGE1_AUDIO_ROOT, and the capped
+ru/en manifests of scripts/make_rehearsal_subsets.py from $KAZMEDSPEECH_ROOT/data/manifests.
 """
 import os
 import wandb
@@ -24,6 +31,11 @@ from torch.nn.parallel import DistributedDataParallel
 from dataclasses import dataclass
 from typing import Any, Dict, List, Union
 from collections import defaultdict
+
+REPO = Path(__file__).resolve().parents[1]                    # repository root (code)
+ROOT = os.environ.get("KAZMEDSPEECH_ROOT", str(REPO))         # data, checkpoints and results
+STAGE1_MANIFEST_DIR = os.environ.get("STAGE1_MANIFEST_DIR", f"{ROOT}/data/stage1/manifests")
+STAGE1_AUDIO_ROOT = os.environ.get("STAGE1_AUDIO_ROOT", f"{ROOT}/data/stage1/audio")
 
 
 class WhisperMultilingualASRDataset(Dataset):
@@ -85,7 +97,7 @@ class WhisperMultilingualASRDataset(Dataset):
             
             # Load and process audio (absolute paths pass through — medical manifests)
             alp = item['audio_local_path']
-            audio_path = alp if alp.startswith("/") else "/scratch/rakhat_meiramov/asr/" + alp
+            audio_path = alp if alp.startswith("/") else os.path.join(STAGE1_AUDIO_ROOT, alp)
             if not os.path.exists(audio_path):
                 raise FileNotFoundError(f"Audio file not found: {audio_path}")
             
@@ -181,15 +193,15 @@ class WhisperTrainer:
     DEFAULT_MODEL_NAME = os.environ.get("MODEL_NAME", "openai/whisper-large-v3-turbo")
     HF_TOKEN = os.environ.get("HF_TOKEN", "")
     WANDB_KEY = os.environ.get("WANDB_KEY", "")
-    DATA_DIR = "/data/rakhat_meiramov/Fixed_JSON_rebalanced"
+    DATA_DIR = STAGE1_MANIFEST_DIR
     OUTPUT_DIR = os.environ.get(
         "OUTPUT_DIR",
-        "/scratch/rakhat_meiramov/medscribe_asr/checkpoints/whisper_kk_stage1_clean_5e-7_5ep")
+        f"{ROOT}/checkpoints/whisper_kk_stage1_clean_5e-7_5ep")
     WANDB_PROJECT = os.environ.get("WANDB_PROJECT", "medscribe-kk-stage1")
     RUN_NAME = os.environ.get("RUN_NAME", "")  # auto-generated from langs+lr if empty
 
-    # medscribe Stage-1: KSC2-only kk + capped ru/en rehearsal; KSC2 dev (not FLEURS)
-    _MANIFESTS = "/scratch/rakhat_meiramov/medscribe_asr/data/manifests"
+    # Stage 1: KSC2-only kk + capped ru/en rehearsal; KSC2 dev (not FLEURS)
+    _MANIFESTS = f"{ROOT}/data/manifests"
     TRAIN_FILE_OVERRIDE = {
         "ru": f"{_MANIFESTS}/train_asr_ru_cap250h.json",
         "en": f"{_MANIFESTS}/train_asr_en_cap200h.json",

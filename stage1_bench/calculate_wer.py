@@ -1,12 +1,10 @@
 #!/usr/bin/env python
 """Standalone WER/CER re-scorer for stage1_bench prediction files — kk / ru / en.
 
-Based on whisper_collection/bench/calculate_wer.py, adapted:
   * reads the `preds_{lang}.tsv` files that bench_fleurs.py saves under
     stage1_bench/results/<checkpoint_tag>/ (columns: audio, ref, pred),
-  * normalized mode uses the SHARED normalizer (medscribe_asr/eval/normalize.py)
-    instead of ad-hoc regex cleaning, so re-scored numbers match bench_fleurs.py
-    and the cross-model comparison exactly,
+  * normalized mode uses the SHARED normalizer (eval/normalize.py), so re-scored
+    numbers match bench_fleurs.py and the cross-model comparison exactly,
   * can score several checkpoint result dirs at once -> side-by-side table
     (re-score without re-running GPU inference).
 
@@ -18,19 +16,23 @@ Usage:
   python calculate_wer.py                                  # all dirs under results/
   python calculate_wer.py results/checkpoint-8000          # one run
   python calculate_wer.py results/a results/b --langs kk   # compare two, kk only
+  python calculate_wer.py --langs med_test med_dev         # KazMedSpeech splits
 """
 from __future__ import annotations
 
 import argparse
 import importlib.util
 import json
+import os
 from pathlib import Path
 
 import pandas as pd
 
-REPO = Path(__file__).resolve().parents[1]                  # .../medscribe_asr
-RESULTS_ROOT = REPO / "stage1_bench" / "results"
+REPO = Path(__file__).resolve().parents[1]                    # repository root (code)
+ROOT = Path(os.environ.get("KAZMEDSPEECH_ROOT", REPO))        # data, checkpoints and results
+RESULTS_ROOT = ROOT / "stage1_bench" / "results"
 LANGUAGES = ["kk", "ru", "en", "kk_ksc2dev"]
+KAZMEDSPEECH = ["med_test", "med_dev", "tts_test_matched", "tts_test_unseen"]   # opt-in via --langs
 
 
 def load_normalizer():
@@ -106,7 +108,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("run_dirs", nargs="*",
                     help="results dirs containing preds_{lang}.tsv (default: every subdir of results/)")
-    ap.add_argument("--langs", nargs="+", default=LANGUAGES, choices=LANGUAGES)
+    ap.add_argument("--langs", nargs="+", default=LANGUAGES, choices=LANGUAGES + KAZMEDSPEECH)
     ap.add_argument("--save", action="store_true",
                     help="also write rescored.csv/json into each run dir")
     args = ap.parse_args()

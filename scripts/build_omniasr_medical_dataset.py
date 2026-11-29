@@ -1,22 +1,22 @@
 #!/usr/bin/env python
-"""Medical manifests -> OmniASR mixture-parquet dataset (for O2/O3 runs).
+"""KazMedSpeech manifests -> OmniASR mixture-parquet dataset (for the O2/O3 runs).
 
-Reads medscribe_asr/data/medical/manifests/{train,dev}.jsonl (absolute FLAC paths,
+Reads $KAZMEDSPEECH_ROOT/data/medical/manifests/{train,dev}.jsonl (absolute FLAC paths,
 16 kHz mono — produced by extract_medical_dataset.py) and writes
-  data/omniasr_medical/version=0/corpus=med/split={train,dev}/language=kaz_Cyrl/part-*.parquet
-with the exact prepare_parquet.py schema: text / audio_bytes (list<int8>) / audio_size.
+  data/omniasr_medical_v3/version=0/corpus=med/split={train,dev}/language=kaz_Cyrl/part-*.parquet
+with the omnilingual-asr mixture-parquet schema: text / audio_bytes (list<int8>) / audio_size.
 
 Audio bytes are the FLAC files verbatim (already 16 kHz mono — no re-encode), so this
-is I/O-bound and fast. Text is orthographic (matches the O1 written_v2 recipe).
+is I/O-bound and fast. Text is orthographic (as in the Kazakh baseline recipe, written_v2 tokenizer).
 Also writes the mixture summary TSV (single corpus -> weight is moot but required).
 
-Run:  /scratch/rakhat_meiramov/asr_exploration/omniasr/.venv/bin/python \
-        build_omniasr_medical_dataset.py
+Run (omnilingual-asr environment):  python scripts/build_omniasr_medical_dataset.py
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 
 import pyarrow as pa
@@ -24,10 +24,12 @@ import pyarrow.parquet as pq
 import numpy as np
 import soundfile as sf
 
-MED = Path("/scratch/rakhat_meiramov/medscribe_asr/data/medical")
-OUT_ROOT = Path("/scratch/rakhat_meiramov/medscribe_asr/data/omniasr_medical/version=0")
+REPO = Path(__file__).resolve().parents[1]                    # repository root (code)
+ROOT = Path(os.environ.get("KAZMEDSPEECH_ROOT", REPO))        # data, checkpoints and results
+MED = ROOT / "data" / "medical"
+OUT_ROOT = ROOT / "data" / "omniasr_medical_v3" / "version=0"
 CHUNK = 5000
-MIN_SAMPLES, MAX_SAMPLES = 8000, 960_000     # same bounds as prepare_parquet.py
+MIN_SAMPLES, MAX_SAMPLES = 8000, 960_000     # same bounds as the stage-1 partitions
 
 
 def write_chunk(texts, blobs, sizes, split, part_idx):

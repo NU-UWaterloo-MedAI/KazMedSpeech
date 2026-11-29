@@ -1,17 +1,23 @@
 #!/usr/bin/env python
-"""Build the private draft release on the Hugging Face Hub: one dataset repo, two subsets.
+"""Package the dataset release on the Hugging Face Hub: one dataset repo, two subsets.
 
-  recorded  (default)  train (corpus v3, 31,891 clips) / dev / test (consensus references)
+  recorded  (default)  train (31,891 clips) / dev / test (consensus references)
                        audio = 16 kHz mono 16-bit PCM WAV (as described in Data Records)
                        fields: audio, transcription, duration, medical_notations,
                                medical_domain, dominant_language, is_code_switched_russian
   synthetic            train / dev / test_matched / test_unseen_speakers
-                       audio = 24 kHz as generated (RakhatM/kk-ru-pharma-tts parquet)
+                       audio = 24 kHz as generated
                        fields: clip_id, audio, transcription, duration, drug, lang_code,
                                lang_label, voice, gender, emotion, rendering
 
+The inputs are our pre-release working files under $KAZMEDSPEECH_ROOT/data: the manifests of the
+recorded clips (train_v3.jsonl is the released training split; dev/test with the consensus
+references of build_consensus_refs.py) and the parquet files of the synthetic clips as generated.
+They are not part of the public release, so the script documents how the release was packaged
+rather than something to re-run from the public data.
+
 usage:  build_release_repo.py --dry-run          # build 3 rows per split locally, print schema
-        build_release_repo.py --push             # build everything and push (private)
+        build_release_repo.py --push             # build everything and push (repository is created private)
         build_release_repo.py --push --only recorded   # rebuild and push one subset
 """
 import argparse
@@ -21,14 +27,14 @@ import re
 import os
 from pathlib import Path
 
+R = Path(os.environ.get("KAZMEDSPEECH_ROOT", Path(__file__).resolve().parents[1]))   # data root
 os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
-os.environ.setdefault("HF_DATASETS_CACHE", "/scratch/rakhat_meiramov/medscribe_asr/data/release_cache")
+os.environ.setdefault("HF_DATASETS_CACHE", str(R / "data" / "release_cache"))
 
 import datasets
 import soundfile as sf
 from datasets import Audio, Dataset, DatasetDict, Features, Value
 
-R = Path("/scratch/rakhat_meiramov/medscribe_asr")
 MAN = R / "data" / "medical" / "manifests"
 TTS = R / "data" / "tts" / "hf" / "data"
 REPO = "NU-UWaterloo-MedAI/KazMedSpeech"

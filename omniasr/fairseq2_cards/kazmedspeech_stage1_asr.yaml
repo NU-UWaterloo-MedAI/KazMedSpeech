@@ -1,0 +1,9 @@
+# Stage-1 corpora (KSC2 + Russian and English rehearsal) in mixture-parquet layout
+# (scripts/build_omniasr_stage1_dataset.py).
+# Template: scripts/launch_medical_v3.sh fills in the data root (the placeholder below) and
+# exposes the result to fairseq2 through FAIRSEQ2_USER_ASSET_DIR.
+name: kazmedspeech_stage1_asr
+dataset_family: mixture_parquet_asr_dataset
+dataset_config:
+  data: @KAZMEDSPEECH_ROOT@/data/omniasr_stage1/version=0
+tokenizer_ref: omniASR_tokenizer_written_v2

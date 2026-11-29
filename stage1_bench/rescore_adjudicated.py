@@ -1,19 +1,24 @@
 #!/usr/bin/env python
-"""Re-score every saved bench run on med_test / med_dev against the ADJUDICATED references.
+"""Re-score every saved bench run on med_test / med_dev against another set of references.
 
 No inference: reuses each run's preds_med_{test,dev}.tsv and swaps the reference text for the
-adjudicator's (data/medical/manifests/{test,dev}_adj.jsonl, built by
-scripts/build_adjudicated_refs.py). Writes a mirror tree so original results stay intact:
+one in data/medical/manifests/{test,dev}_<refs>.jsonl (built by scripts/build_consensus_refs.py
+and scripts/build_adjudicated_refs.py). `--refs consensus` gives the references of the released
+development and test splits, which the paper reports. Our predictions were made while the
+manifests still held the pipeline transcriptions, hence this step. Manifests extracted from the
+public release already carry the consensus references, so the benchmarks score against them
+directly and this script is not needed there. Writes a mirror tree so original results stay intact
+(<dir> = results_ref_<refs>, or results_adjudicated for --refs adj):
 
-  stage1_bench/results_adjudicated/<run>/preds_med_{test,dev}.tsv   (ref = adjudicated)
-  stage1_bench/results_adjudicated/<run>/summary.{csv,json}         (same columns as bench)
-  stage1_bench/results_adjudicated/<run>/term_metric.json, missed_terms_*.csv
-  stage1_bench/results_adjudicated/rescored_summary.csv             (old vs new, all runs)
+  stage1_bench/<dir>/<run>/preds_med_{test,dev}.tsv   (ref = new references)
+  stage1_bench/<dir>/<run>/summary.{csv,json}         (same columns as bench)
+  stage1_bench/<dir>/<run>/term_metric.json, missed_terms_*.csv
+  stage1_bench/<dir>/rescored_summary.csv             (old vs new, all runs)
 
 Scoring is identical to bench_fleurs.py: `evaluate` WER/CER, raw and shared-normalized,
 empty references dropped, empty predictions kept. Term metric = medical_term_metric.score_run
-with the adjudicated term annotations. A self-check first re-scores the OLD references and must
-reproduce each run's stored summary.csv.
+with the term annotations of the new references. A self-check first re-scores the OLD references
+and must reproduce each run's stored summary.csv.
 """
 import csv
 import importlib.util
@@ -24,17 +29,19 @@ from pathlib import Path
 import pandas as pd
 
 import argparse
-R = Path("/scratch/rakhat_meiramov/medscribe_asr")
-MAN = R / "data" / "medical" / "manifests"
+import os
+REPO = Path(__file__).resolve().parents[1]                    # repository root (code)
+ROOT = Path(os.environ.get("KAZMEDSPEECH_ROOT", REPO))        # data, checkpoints and results
+MAN = ROOT / "data" / "medical" / "manifests"
 _ap = argparse.ArgumentParser()
 _ap.add_argument("--refs", default="adj", choices=["adj", "consensus", "mod1", "mod3", "mod4"],
                  help="reference version: adj (= moderator4), consensus of moderators 1/3/4, or one annotator")
 _args = _ap.parse_args()
 _DIR = {"adj": "results_adjudicated"}.get(_args.refs, f"results_ref_{_args.refs}")
-RES, OUT = R / "stage1_bench" / "results", R / "stage1_bench" / _DIR
+RES, OUT = ROOT / "stage1_bench" / "results", ROOT / "stage1_bench" / _DIR
 SLICES = {"med_test": MAN / f"test_{_args.refs}.jsonl", "med_dev": MAN / f"dev_{_args.refs}.jsonl"}
 print(f"references: {_args.refs} -> {OUT.name}")
-IDS = {  # results dir -> registry ID
+IDS = {  # results dir -> run ID
     "whisper-large-v3-turbo__auto": "W0", "omniASR_LLM_1B_v2__auto": "O0", "facebook_mms-1b-all__forced": "M0",
     "whisper_kk_phaseB_5e-7_fixed_v2_checkpoint-11340__auto": "W1", "O1_omniasr_stage1__auto": "O1",
     "mms_kaz_full_stage1_3ep__forced": "M1",
@@ -61,8 +68,8 @@ def load(path, name):
     return mod
 
 
-normalize = load(R / "eval" / "normalize.py", "kk_normalize").normalize_kk
-mtm = load(R / "stage1_bench" / "medical_term_metric.py", "mtm")
+normalize = load(REPO / "eval" / "normalize.py", "kk_normalize").normalize_kk
+mtm = load(REPO / "stage1_bench" / "medical_term_metric.py", "mtm")
 import evaluate  # noqa: E402  (after module loads, as in bench_fleurs)
 WER, CER = evaluate.load("wer"), evaluate.load("cer")
 

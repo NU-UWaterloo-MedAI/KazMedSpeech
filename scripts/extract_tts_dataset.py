@@ -1,13 +1,18 @@
 #!/usr/bin/env python
-"""RakhatM/kk-ru-pharma-tts parquet -> 16 kHz FLAC + trainer manifests.
+"""KazMedSpeech `synthetic` subset (parquet) -> 16 kHz FLAC + trainer manifests.
 
-Reads data/tts/hf/data/{split}-*.parquet (24 kHz mono, HF Audio struct), resamples to
+Download the dataset first (run from $KAZMEDSPEECH_ROOT, by default the repository root):
+  huggingface-cli download NU-UWaterloo-MedAI/KazMedSpeech --repo-type dataset --local-dir data/hf
+Reads data/hf/synthetic/{split}-*.parquet (24 kHz mono, HF Audio struct), resamples to
 16 kHz (soxr via librosa), writes data/tts/audio/{split}/{clip_id}.flac and
-data/tts/manifests/{split}.jsonl in the same {"source": {...}} format as the medical
-manifests. `medical_notations` is set to the clip's drug name so the medical-term
-metric scores drug-name recall on the TTS test splits.
+data/tts/manifests/{split}.jsonl in the same {"source": {...}} format as the manifests of
+the recorded subset (`transcription` becomes `text`). `medical_notations` is set to the
+clip's `drug` field so the medical-term metric scores drug-name recall on the synthetic
+test splits.
 
-Splits: train, dev, test_matched, test_unseen_spk.
+Splits: train, dev, test_matched, test_unseen_speakers.
+
+Run:  python scripts/extract_tts_dataset.py [split ...]
 """
 import glob
 import io
@@ -21,12 +26,14 @@ import librosa
 import pyarrow.parquet as pq
 import soundfile as sf
 
-ROOT = Path("/scratch/rakhat_meiramov/medscribe_asr/data/tts")
-HF_DATA = ROOT / "hf" / "data"
+REPO = Path(__file__).resolve().parents[1]                    # repository root (code)
+ROOT = Path(os.environ.get("KAZMEDSPEECH_ROOT", REPO))        # data, checkpoints and results
+HF_DATA = ROOT / "data" / "hf" / "synthetic"
+OUT = ROOT / "data" / "tts"
 SR = 16000
-META_COLS = ["clip_id", "text", "lang_code", "lang_label", "drug", "voice", "gender",
+META_COLS = ["clip_id", "transcription", "lang_code", "lang_label", "drug", "voice", "gender",
              "emotion", "rendering"]
-SPLITS = ["train", "dev", "test_matched", "test_unseen_spk"]
+SPLITS = ["train", "dev", "test_matched", "test_unseen_speakers"]
 
 
 def encode_one(args):
@@ -54,9 +61,9 @@ def extract_split(split, pool):
     if not files:
         print(f"{split}: no parquet files found", flush=True)
         return
-    audio_dir = ROOT / "audio" / split
+    audio_dir = OUT / "audio" / split
     audio_dir.mkdir(parents=True, exist_ok=True)
-    man_dir = ROOT / "manifests"
+    man_dir = OUT / "manifests"
     man_dir.mkdir(parents=True, exist_ok=True)
     man_path = man_dir / f"{split}.jsonl"
     tmp_man = man_path.with_suffix(".jsonl.tmp")
@@ -74,7 +81,7 @@ def extract_split(split, pool):
                     if d is None:
                         n_fail += 1
                         continue
-                    src = {c: metas[c][i] for c in META_COLS}
+                    src = {("text" if c == "transcription" else c): metas[c][i] for c in META_COLS}
                     src.update({"audio_local_path": p, "duration": round(d, 3),
                                 "medical_notations": src.get("drug") or ""})
                     mf.write(json.dumps({"source": src}, ensure_ascii=False) + "\n")

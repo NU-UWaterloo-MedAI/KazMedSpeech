@@ -1,23 +1,28 @@
-# medscribe Stage-2 (medical): OmniASR LLM-1B on the 154.4h medical corpus.
+# OmniASR LLM-1B fine-tuning on the KazMedSpeech recorded subset (132.8 h training split).
 # Two uses, switched by model.name:
-#   O3 (staged->medical):  model.name = "medscribe_stage1_llm1b"   (init = O1 best)
-#   O2 (base->medical):    model.name = "omniASR_LLM_1B_v2"        (init = released)
-# Recipe mirrors the W3 pilot lessons: short schedule, gentle LR, medical-only data,
-# select on medical dev (parquet corpus=med split=dev = the episode-disjoint med_dev).
-# Step budget: ~2880s audio/step (2.88M elements x 8 ranks x grad-acc 2)
-# -> ~190 steps/epoch of 154.4h; 1000 steps ~ 5 epochs (W3 plateaued at ~3.4).
+#   O3v3 (Kazakh baseline -> KazMedSpeech):  model.name = "kazmedspeech_kazakh_baseline_llm1b"
+#                                            (llm-1b-v2-medical-v3.yaml; init = best step of the O1 run)
+#   O2v3 (public base -> KazMedSpeech):      model.name = "omniASR_LLM_1B_v2"
+#                                            (this file; init = released model)
+# Short schedule, gentle learning rate, KazMedSpeech data only, checkpoint selection on the
+# KazMedSpeech dev split (parquet corpus=med split=dev, recordings disjoint from training).
+# Step budget: ~2880 s of audio per step (2.88M elements x 8 ranks x grad-acc 2)
+# -> ~166 steps per epoch of the training split; 900 steps ~ 5.4 epochs.
+# The model and dataset names refer to the asset cards in omniasr/fairseq2_cards/;
+# scripts/launch_medical_v3.sh fills in their paths, exposes them to fairseq2 and passes the
+# absolute dataset_summary_path.
 
 model:
   name: "omniASR_LLM_1B_v2"
 
 dataset:
-  name: "medscribe_medical_v3_asr"
+  name: "kazmedspeech_recorded_asr"
   train_split: "train"
   valid_split: "dev"
   storage_mode: "MIXTURE_PARQUET"
   task_mode: "ASR"
   mixture_parquet_storage_config:
-    dataset_summary_path: "/scratch/rakhat_meiramov/medscribe_asr/data/omniasr_medical_v3/medscribe_medical_distribution.tsv"
+    dataset_summary_path: "data/omniasr_medical_v3/medscribe_medical_distribution.tsv"   # under $KAZMEDSPEECH_ROOT; set by the launch script
     beta_corpus: 1.0
     beta_language: 1.0
     fragment_loading:
@@ -38,7 +43,7 @@ tokenizer:
 
 optimizer:
   config:
-    lr: 5e-06                       # stage-2 touch-up on an adapted model (O1 used 1e-5)
+    lr: 5e-06                       # gentle: the Kazakh baseline recipe (O1) used 1e-5
     weight_decay: 0.05
 
 lr_scheduler:

@@ -1,19 +1,20 @@
 #!/usr/bin/env python
-"""MMS-1B-all benchmark on the medscribe frozen eval — FLEURS kk/ru/en + KSC2 dev.
+"""MMS benchmark: FLEURS kk/ru/en, the KSC2 development set and the KazMedSpeech splits.
 
-Purpose: B-baseline for the third (CTC) model leg. Same slices, shared normalizer,
-and results layout as the Whisper/OmniASR benches, so rows are directly comparable.
+Same slices, shared normalizer and results layout as the Whisper/OmniASR benches
+(bench_fleurs.py lists where each slice is read from), so rows are directly comparable.
 
 MMS specifics:
   * per-language ADAPTER + vocab: model.load_adapter(<iso3>) + tokenizer.set_target_lang
     — switched once per slice. There is NO auto/LID mode; every row is inherently
-    "forced" (the paper's primary protocol — this model fixes that choice).
+    "forced" (results directories carry the suffix __forced).
   * CTC greedy decode; output is lowercase/unpunctuated by vocab construction, so
     raw WER vs orthographic refs is inflated — wer_norm is the comparable number.
   * one worker process per visible GPU; duration-sorted consecutive batches.
 
-Run in the whisper conda env (HF/transformers works there):
-  /scratch/rakhat_meiramov/miniconda3/envs/whisper/bin/python bench_mms_fleurs.py --batch-size 32
+Run in the Whisper/MMS environment (PyTorch + Transformers):
+  python bench_mms_fleurs.py --batch-size 32
+  python bench_mms_fleurs.py --checkpoint checkpoints/M3v3_mms_staged_medical --slices med_test med_dev
 First run downloads facebook/mms-1b-all (~3.9 GB) into the HF cache.
 """
 from __future__ import annotations
@@ -25,17 +26,18 @@ import os
 import time
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[1]                    # .../medscribe_asr
-BENCH_ASSETS = Path("/scratch/rakhat_meiramov/whisper_collection/bench")
+REPO = Path(__file__).resolve().parents[1]                    # repository root (code)
+ROOT = Path(os.environ.get("KAZMEDSPEECH_ROOT", REPO))        # data, checkpoints and results
+BENCH_ASSETS = Path(os.environ.get("BENCH_ASSETS", ROOT / "data" / "bench"))   # FLEURS test sets
 TEST_TSV_PATH = BENCH_ASSETS / "test_tsv"
 BASE_AUDIO_PATH = BENCH_ASSETS / "test"
-KSC2_DEV_JSON = Path("/data/rakhat_meiramov/Fixed_JSON_rebalanced/dev_asr_kk_ksc2.json")
-KSC2_AUDIO_ROOT = Path("/scratch/rakhat_meiramov/asr")
+KSC2_DEV_JSON = Path(os.environ.get("STAGE1_MANIFEST_DIR", ROOT / "data" / "stage1" / "manifests")) / "dev_asr_kk_ksc2.json"
+KSC2_AUDIO_ROOT = Path(os.environ.get("STAGE1_AUDIO_ROOT", ROOT / "data" / "stage1" / "audio"))
 
 FLEURS_TSV = {"kk": "val_test_kaz_kaz.tsv", "ru": "val_test_rus_rus.tsv", "en": "val_test_eng_eng.tsv"}
 MED_MANIFESTS = {
-    "med_test": Path("/scratch/rakhat_meiramov/medscribe_asr/data/medical/manifests/test.jsonl"),
-    "med_dev": Path("/scratch/rakhat_meiramov/medscribe_asr/data/medical/manifests/dev.jsonl"),
+    "med_test": ROOT / "data" / "medical" / "manifests" / "test.jsonl",
+    "med_dev": ROOT / "data" / "medical" / "manifests" / "dev.jsonl",
 }
 MMS_LANG = {"kk": "kaz", "ru": "rus", "en": "eng", "kk_ksc2dev": "kaz",
             "med_test": "kaz", "med_dev": "kaz"}   # ISO-639-3 adapter ids
@@ -168,7 +170,7 @@ def main():
     ap.add_argument("--batch-size", type=int, default=32)
     ap.add_argument("--gpus", type=int, default=0, help="max GPUs (0 = all visible)")
     ap.add_argument("--limit", type=int, default=0, help="cap utts per slice (smoke test)")
-    ap.add_argument("--out", default=str(REPO / "stage1_bench" / "results"))
+    ap.add_argument("--out", default=str(ROOT / "stage1_bench" / "results"))
     args = ap.parse_args()
 
     import pandas as pd

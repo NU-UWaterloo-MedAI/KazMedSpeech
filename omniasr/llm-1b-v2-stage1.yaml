@@ -1,26 +1,26 @@
-# medscribe Stage-1: omniASR_LLM_1B_v2 domain touch-up on KSC2 (+ capped ru/en rehearsal)
+# Stage 1 (Kazakh baseline, run O1): omniASR_LLM_1B_v2 touch-up on KSC2 (+ capped ru/en rehearsal)
 #
 # Starting point (bench, auto, norm-WER): FLEURS kk 7.48 (fine) / kk_ksc2dev 14.7 (gap).
 # Goal: close the in-domain gap without giving back FLEURS kk or ru/en.
-# Data: medscribe_stage1_asr card -> hardlinked kk(KSC2)/ru/en ORTHOGRAPHIC parquet;
+# Data: kazmedspeech_stage1_asr card (scripts/build_omniasr_stage1_dataset.py) -> kk(KSC2)/ru/en ORTHOGRAPHIC parquet;
 #   kk dev = KSC2 (597 utts), NOT FLEURS (frozen test). Mixture weights via summary TSV
 #   kk 1308.3 / ru 250 / en 200 (= Whisper's 74/14/11 rehearsal mix; ru/en sampled from
-#   full pools at capped rates — proportion-matched to Whisper, documented in paper).
-# Values assembled from llm-1b-v2-kk-normalized.yaml (LLM sizing) + kk-config.yaml
-#   (tri_stage scheduler, checkpoint retention, validation cadence).
-# This is a TOUCH-UP recipe: 10k steps, lr 1e-5 (not 5e-5), encoder frozen first 3k.
+#   full pools at capped rates — proportion-matched to Whisper).
+# This is a TOUCH-UP recipe: 10k steps, lr 1e-5, encoder frozen first 3k.
+# Launch with scripts/launch_medical_v3.sh O1, which fills in the asset cards of
+# omniasr/fairseq2_cards/, exposes them to fairseq2 and passes the absolute dataset_summary_path.
 
 model:
   name: "omniASR_LLM_1B_v2"
 
 dataset:
-  name: "medscribe_stage1_asr"
+  name: "kazmedspeech_stage1_asr"
   train_split: "train"
   valid_split: "dev"
   storage_mode: "MIXTURE_PARQUET"
   task_mode: "ASR"
   mixture_parquet_storage_config:
-    dataset_summary_path: "/scratch/rakhat_meiramov/medscribe_asr/data/omniasr_stage1/medscribe_stage1_distribution.tsv"
+    dataset_summary_path: "data/omniasr_stage1/medscribe_stage1_distribution.tsv"   # under $KAZMEDSPEECH_ROOT; set by the launch script
     beta_corpus: 1.0
     beta_language: 1.0
     fragment_loading:
@@ -41,7 +41,7 @@ tokenizer:
 
 optimizer:
   config:
-    lr: 1e-05                       # touch-up, not capability build (prior run used 5e-5)
+    lr: 1e-05                       # touch-up, not capability build
     weight_decay: 0.05
 
 lr_scheduler:

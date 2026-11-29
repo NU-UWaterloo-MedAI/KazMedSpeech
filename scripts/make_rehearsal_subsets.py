@@ -9,16 +9,22 @@ lines are written verbatim so the existing Whisper trainer consumes them unchang
 
 Two-pass, streaming (bounded memory): pass 1 reads only durations; pass 2 rewrites the
 selected raw lines. Selection is seeded -> identical every run and across all 3 models.
+
+The source manifests train_asr_{ru,en}.json are read from $STAGE1_MANIFEST_DIR and the subsets
+are written to $KAZMEDSPEECH_ROOT/data/manifests (see "Paths" in the README).
 """
 from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import random
 from pathlib import Path
 
-DATA_DIR = Path("/data/rakhat_meiramov/Fixed_JSON_rebalanced")
-OUT = Path("/scratch/rakhat_meiramov/medscribe_asr/data/manifests")
+REPO = Path(__file__).resolve().parents[1]                    # repository root (code)
+ROOT = Path(os.environ.get("KAZMEDSPEECH_ROOT", REPO))        # data, checkpoints and results
+DATA_DIR = Path(os.environ.get("STAGE1_MANIFEST_DIR", ROOT / "data" / "stage1" / "manifests"))
+OUT = ROOT / "data" / "manifests"
 
 
 def cap_language(lang: str, target_h: float, seed: int, out_dir: Path) -> dict:
@@ -78,7 +84,7 @@ def main():
              cap_language("en", args.en_hours, args.seed, args.out)]
     (args.out / "rehearsal_subsets_stats.json").write_text(json.dumps(stats, ensure_ascii=False, indent=2))
     print(f"\nwrote {args.out/'rehearsal_subsets_stats.json'}")
-    print("Point the trainer's ru/en file paths at these; keep lang='ru'/'en' so audio still resolves at /scratch/.../asr/.")
+    print("The trainers read these files from data/manifests; audio paths stay relative to $STAGE1_AUDIO_ROOT.")
 
 
 if __name__ == "__main__":

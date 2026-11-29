@@ -1,8 +1,0 @@
-# O1 = OmniASR LLM-1B-v2 after medscribe Stage-1 (KSC2+ru/en, best step_8000),
-# FSDP shards consolidated. Init card for staged->medical (O3) runs.
-# PATH UPDATED 2026-07-22: original run dirs deleted; canonical archive location.
-name: medscribe_stage1_llm1b
-model_family: wav2vec2_llama
-model_arch: 1b_v2
-checkpoint: /scratch/rakhat_meiramov/medscribe_asr/final_checkpoints/O1_stage1/consolidated.pt
-tokenizer_ref: omniASR_tokenizer_written_v2

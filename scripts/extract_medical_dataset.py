@@ -1,19 +1,24 @@
 #!/usr/bin/env python
-"""Extract batyrme/medical-speech-dataset parquet -> FLAC files + trainer manifests.
+"""KazMedSpeech `recorded` subset (parquet) -> FLAC files + trainer manifests.
+
+Download the dataset first (run from $KAZMEDSPEECH_ROOT, by default the repository root):
+  huggingface-cli download NU-UWaterloo-MedAI/KazMedSpeech --repo-type dataset --local-dir data/hf
+This script reads data/hf/recorded/{train,dev,test}-*.parquet and writes
+data/medical/audio/<split>/<clip>.flac and data/medical/manifests/<split>.jsonl.
 
 One extraction serves everything downstream:
   * bench slices (med_test / med_dev) for all three model benches,
-  * Stage-2 TRAINING manifests in the exact Whisper-trainer JSONL shape
+  * TRAINING manifests in the exact Whisper-trainer JSONL shape
     ({"source": {audio_local_path, text, duration, ...}}) our trainers read,
-  * enrichment metadata (episode, code-switch flag, medical_notations, domain)
-    kept inside `source` for slicing and the medical-term error metric.
+  * metadata (code-switch flag, medical_notations, domain) kept inside `source`
+    for slicing and the medical-term error metric.
 
 Audio: parquet embeds 16kHz mono WAV bytes -> re-encoded FLAC (~half the disk).
-`audio_local_path` is ABSOLUTE (trainers get a startswith("/") branch at Stage-2).
+Files keep the clip names of the release (train_000000, dev_000000, ...).
+`audio_local_path` is ABSOLUTE (the trainers pass absolute paths through).
 Resumable: existing FLACs are skipped. Parallel (default 16 workers), no GPU.
 
-Run:  /scratch/rakhat_meiramov/miniconda3/envs/whisper/bin/python \
-        extract_medical_dataset.py [--splits train dev test] [--workers 16]
+Run:  python scripts/extract_medical_dataset.py [--splits train dev test] [--workers 16]
 """
 from __future__ import annotations
 
@@ -29,9 +34,11 @@ import numpy as np
 import pyarrow.parquet as pq
 import soundfile as sf
 
-HF_DATA = Path("/scratch/rakhat_meiramov/medscribe_asr/data/medical/hf/data")
-OUT = Path("/scratch/rakhat_meiramov/medscribe_asr/data/medical")
-META_COLS = ["transcription", "duration", "episode", "medical_notations",
+REPO = Path(__file__).resolve().parents[1]                    # repository root (code)
+ROOT = Path(os.environ.get("KAZMEDSPEECH_ROOT", REPO))        # data, checkpoints and results
+HF_DATA = ROOT / "data" / "hf" / "recorded"
+OUT = ROOT / "data" / "medical"
+META_COLS = ["transcription", "duration", "medical_notations",
              "medical_domain", "dominant_language", "is_code_switched_russian"]
 
 
@@ -55,6 +62,8 @@ def encode_one(args):
 
 def extract_split(split, workers):
     files = sorted(glob.glob(str(HF_DATA / f"{split}-*.parquet")))
+    if not files:
+        raise SystemExit(f"no {split}-*.parquet in {HF_DATA} (download the dataset first, see the docstring)")
     audio_dir = OUT / "audio" / split
     audio_dir.mkdir(parents=True, exist_ok=True)
     man_dir = OUT / "manifests"
@@ -73,7 +82,7 @@ def extract_split(split, workers):
                 audios = batch.column("audio").to_pylist()   # {'bytes':..., 'path':...}
                 jobs, rows = [], []
                 for i, a in enumerate(audios):
-                    uid = f"{split}_{n + i:06d}"
+                    uid = Path(a["path"]).stem               # clip name of the release
                     out_path = str(audio_dir / f"{uid}.flac")
                     jobs.append((a["bytes"], out_path))
                     rows.append({
@@ -81,7 +90,6 @@ def extract_split(split, workers):
                             "audio_local_path": out_path,
                             "text": metas["transcription"][i],
                             "duration": round(float(metas["duration"][i]), 2),
-                            "episode": metas["episode"][i],
                             "medical_notations": metas["medical_notations"][i],
                             "medical_domain": metas["medical_domain"][i],
                             "dominant_language": metas["dominant_language"][i],

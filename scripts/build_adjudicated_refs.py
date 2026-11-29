@@ -10,17 +10,23 @@ Output: data/medical/manifests/{dev,test}_adj.jsonl — same audio_local_path an
         `text_pipeline`.
 Join  : (split, idx) -> our clip {split}_{idx:06d}.flac, verified by checking that the sheet's
         `orig_transcription` (the tool's starting text) equals our manifest text.
+
+The annotation workbook (one sheet per annotator) is not part of the public release, and the
+released development and test splits already carry the consensus references. This script and
+build_consensus_refs.py document how those references were derived.
 """
 import json
+import os
 import re
 import sys
 import zipfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-R = Path("/scratch/rakhat_meiramov/medscribe_asr")
-XLSX = R / "human_validated_transcriptions" / "medical-speech-dataset annotation.xlsx"
-MAN = R / "data" / "medical" / "manifests"
+REPO = Path(__file__).resolve().parents[1]                    # repository root (code)
+ROOT = Path(os.environ.get("KAZMEDSPEECH_ROOT", REPO))        # data, checkpoints and results
+XLSX = ROOT / "human_validated_transcriptions" / "medical-speech-dataset annotation.xlsx"
+MAN = ROOT / "data" / "medical" / "manifests"
 SHEET = "moderator4"
 NS = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
       "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships"}

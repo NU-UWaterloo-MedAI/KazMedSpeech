@@ -1,5 +1,0 @@
-name: medscribe_medical_v3_asr
-dataset_family: mixture_parquet_asr_dataset
-dataset_config:
-  data: /scratch/rakhat_meiramov/medscribe_asr/data/omniasr_medical_v3/version=0
-tokenizer_ref: omniASR_tokenizer_written_v2

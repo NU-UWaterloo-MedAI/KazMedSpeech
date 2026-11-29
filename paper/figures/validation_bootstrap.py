@@ -1,20 +1,29 @@
 #!/usr/bin/env python
-"""Figure 3 candidates with bootstrap confidence intervals.
+"""Bootstrap confidence intervals of the ASR validation table (Table 6), and two charts of the same numbers.
 
-Models: Kazakh baseline (X1) and corpus fine-tuned (X3, corpus v3) for Whisper, OmniASR, MMS.
+Models: Kazakh baseline and corpus fine-tuned model for Whisper, OmniASR, MMS (RUNS below).
 Metrics:
-  a  medical test WER (normalised), adjudicated references
-  b  medical-term error rate, adjudicated references and term annotations
-  c  FLEURS Kazakh WER (normalised)
+  a  medical test WER (normalised)
+  b  medical-term error rate
+  c  FLEURS Kazakh WER (normalised); not reported in the paper, computed only when every run
+     has FLEURS predictions (preds_kk.tsv)
 CIs: 2,000 bootstrap replicates; medical test clips resampled WITHIN each recording (same scheme
 as the inter-annotator section), FLEURS utterances resampled freely. The same replicate indices
-are used for every model, so baseline-vs-fine-tuned differences are paired.
+are used for every model, so baseline-vs-fine-tuned differences are paired. The recording of
+each test clip comes from eval/eval_recordings.tsv (anonymous labels).
 
-Writes: fig3_A_bars.{pdf,png}, fig3_B_change.{pdf,png}, fig3_stats.json (point estimates + CIs).
+References: REFS=consensus (default) are those of the released test split and of the paper.
+With a manifest extracted from the release, test.jsonl and stage1_bench/results/ are used as
+they are. Our own predictions were re-scored by stage1_bench/rescore_adjudicated.py into
+results_ref_<REFS>/ against test_<REFS>.jsonl, and those are used when present.
+
+Writes next to this script: validation_stats_<REFS>.json (point estimates + CIs),
+validation_bars.{pdf,png}, validation_change.{pdf,png}.
 """
 import glob
 import importlib.util
 import json
+import os
 from pathlib import Path
 
 import jiwer
@@ -25,14 +34,18 @@ from matplotlib import font_manager as fm
 import numpy as np
 import pandas as pd
 
-R = Path("/scratch/rakhat_meiramov/medscribe_asr")
-import os
-REFS = os.environ.get("REFS", "adj")   # adj (= moderator4) | consensus
-ADJ = R / "stage1_bench" / ("results_adjudicated" if REFS == "adj" else f"results_ref_{REFS}")
-RES = R / "stage1_bench" / "results"
+REPO = Path(__file__).resolve().parents[2]                    # repository root (code)
+ROOT = Path(os.environ.get("KAZMEDSPEECH_ROOT", REPO))        # data, checkpoints and results
+REFS = os.environ.get("REFS", "consensus")   # consensus | adj (= moderator4) | mod1 | mod3 | mod4
+MAN = ROOT / "data" / "medical" / "manifests"
+TEST_MANIFEST = MAN / f"test_{REFS}.jsonl" if (MAN / f"test_{REFS}.jsonl").exists() else MAN / "test.jsonl"
+RES = ROOT / "stage1_bench" / "results"
+ADJ = ROOT / "stage1_bench" / ("results_adjudicated" if REFS == "adj" else f"results_ref_{REFS}")
+if not ADJ.exists():                    # medical predictions scored against the manifest directly
+    ADJ = RES
 OUT = Path(__file__).resolve().parent
 B, SEED = 2000, 20261021
-RUNS = {  # architecture -> (baseline dir, fine-tuned dir)
+RUNS = {  # architecture -> (baseline dir, fine-tuned dir): the result directories of the paper's runs
     "Whisper": ("whisper_kk_phaseB_5e-7_fixed_v2_checkpoint-11340__auto",
                 "W3v3_whisper_staged_medical_checkpoint-686__auto"),
     "OmniASR": ("O1_omniasr_stage1__auto", "O3v3_O3v3_omniasr_staged_medical__auto"),
@@ -40,7 +53,7 @@ RUNS = {  # architecture -> (baseline dir, fine-tuned dir)
 }
 ARCH_NOTE = {"Whisper": "encoder–decoder", "OmniASR": "LLM decoder", "MMS": "CTC"}
 
-spec = importlib.util.spec_from_file_location("n", R / "eval" / "normalize.py")
+spec = importlib.util.spec_from_file_location("n", REPO / "eval" / "normalize.py")
 nm = importlib.util.module_from_spec(spec); spec.loader.exec_module(nm)
 NORM = nm.normalize_kk
 
@@ -87,9 +100,10 @@ def load_preds(path, order):
 
 
 def main():
-    test = [json.loads(l)["source"] for l in open(R / f"data/medical/manifests/test_{REFS}.jsonl", encoding="utf-8")]
+    test = [json.loads(l)["source"] for l in open(TEST_MANIFEST, encoding="utf-8")]
     order = [Path(s["audio_local_path"]).name for s in test]
-    recording = np.array([s["episode"] for s in test])
+    rec_of = pd.read_csv(REPO / "eval" / "eval_recordings.tsv", sep="\t", dtype=str).set_index("clip")["recording"]
+    recording = np.array([rec_of[Path(a).stem] for a in order])
     notes = [s.get("medical_notations", "") for s in test]
 
     # per-clip arrays for every run. FLEURS: utterance set shared by an architecture's two runs
@@ -99,19 +113,27 @@ def main():
         fl.index = [Path(a).name for a in fl["audio"]]
         assert fl.index.is_unique, d
         return fl
+    have_fleurs = all((RES / d / "preds_kk.tsv").exists() for dirs in RUNS.values() for d in dirs)
     stats, fleurs_n = {}, {}
     for arch, (b_dir, f_dir) in RUNS.items():
-        flb, flf = read_fleurs(b_dir), read_fleurs(f_dir)
-        common = [u for u in flb.index if u in set(flf.index)]
-        fleurs_n[arch] = len(common)
+        flb = flf = None
+        if have_fleurs:
+            flb, flf = read_fleurs(b_dir), read_fleurs(f_dir)
+            common = [u for u in flb.index if u in set(flf.index)]
+            fleurs_n[arch] = len(common)
         for role, d, fl in (("baseline", b_dir, flb), ("finetuned", f_dir, flf)):
             med = load_preds(ADJ / d / "preds_med_test.tsv", order)
             e, n = per_utt_errors(med["ref"], med["pred"])
             th, to = per_clip_terms(med["ref"], med["pred"], notes)
-            fl = fl.loc[common]
-            fe, fn = per_utt_errors(fl["ref"], fl["pred"])
-            stats[(arch, role)] = dict(e=e, n=n, th=th, to=to, fe=fe, fn=fn)
-    print("FLEURS utterances per architecture:", fleurs_n)
+            stats[(arch, role)] = dict(e=e, n=n, th=th, to=to)
+            if have_fleurs:
+                fl = fl.loc[common]
+                fe, fn = per_utt_errors(fl["ref"], fl["pred"])
+                stats[(arch, role)].update(fe=fe, fn=fn)
+    if have_fleurs:
+        print("FLEURS utterances per architecture:", fleurs_n)
+    else:
+        print("no FLEURS predictions (preds_kk.tsv) for every run: metric c is skipped")
 
     # bootstrap indices: within-recording for the medical test, plain for FLEURS
     rng = np.random.default_rng(SEED)
@@ -133,7 +155,7 @@ def main():
 
     out = {}
     for arch in RUNS:
-        for which, idx in (("wer", med_idx), ("ter", med_idx), ("fleurs", fl_idx[arch])):
+        for which, idx in [("wer", med_idx), ("ter", med_idx)] + ([("fleurs", fl_idx[arch])] if have_fleurs else []):
             sb, sf = stats[(arch, "baseline")], stats[(arch, "finetuned")]
             pb, pf = metric(sb, which), metric(sf, which)
             bb, bf = metric(sb, which, idx), metric(sf, which, idx)
@@ -144,7 +166,7 @@ def main():
                 "rel_change": 100 * (pf - pb) / pb, "rel_change_ci": np.percentile(rel, [2.5, 97.5]).tolist(),
                 "abs_change": pf - pb, "abs_change_ci": np.percentile(bf - bb, [2.5, 97.5]).tolist(),
             }
-    json.dump(out, open(OUT / f"fig3_stats_{REFS}.json", "w"), indent=2)
+    json.dump(out, open(OUT / f"validation_stats_{REFS}.json", "w"), indent=2)
 
     print(f"{'':9}{'metric':<8}{'baseline [95% CI]':>24}{'fine-tuned [95% CI]':>24}{'rel. change [95% CI]':>26}")
     for arch, d in out.items():
@@ -174,10 +196,11 @@ def draw(out):
     archs = list(out)
     panels = [("wer", "Medical test WER (%)"), ("ter", "Medical-term error rate (%)"),
               ("fleurs", "FLEURS Kazakh WER (%)")]
-    W = 183 / 25.4          # double-column width (in)
+    panels = [p for p in panels if p[0] in out[archs[0]]]
+    W = 183 / 25.4 * len(panels) / 3          # double-column width (in) for three panels
 
     # ---- A: bars with marginal CIs ----
-    fig, axes = plt.subplots(1, 3, figsize=(W, 2.15), gridspec_kw={"wspace": 0.38})
+    fig, axes = plt.subplots(1, len(panels), figsize=(W, 2.15), gridspec_kw={"wspace": 0.38})
     x = np.arange(len(archs)); w = 0.36
     for k, (ax, (m, title)) in enumerate(zip(axes, panels)):
         for j, (role, col, off) in enumerate((("baseline", LIGHT, -w / 2 - 0.01), ("finetuned", DARK, w / 2 + 0.01))):
@@ -198,12 +221,12 @@ def draw(out):
     h, l = axes[0].get_legend_handles_labels()
     fig.legend(h, l, loc="upper center", bbox_to_anchor=(0.5, 1.07), ncol=2, frameon=False,
                handlelength=1.0, handleheight=0.8, columnspacing=1.6)
-    fig.savefig(OUT / f"fig3_A_bars{SUFFIX}.pdf", bbox_inches="tight")
-    fig.savefig(OUT / f"fig3_A_bars{SUFFIX}.png", bbox_inches="tight")
+    fig.savefig(OUT / f"validation_bars{SUFFIX}.pdf", bbox_inches="tight")
+    fig.savefig(OUT / f"validation_bars{SUFFIX}.png", bbox_inches="tight")
     plt.close(fig)
 
     # ---- B: relative change with paired CIs ----
-    fig, axes = plt.subplots(1, 3, figsize=(W, 1.75), sharey=True, gridspec_kw={"wspace": 0.12})
+    fig, axes = plt.subplots(1, len(panels), figsize=(W, 1.75), sharey=True, gridspec_kw={"wspace": 0.12})
     y = np.arange(len(archs))[::-1]
     titles = ["Medical test WER", "Medical-term error rate", "FLEURS Kazakh WER"]
     for k, (ax, (m, _), t) in enumerate(zip(axes, panels, titles)):
@@ -224,10 +247,10 @@ def draw(out):
     axes[0].set_yticks(y); axes[0].set_yticklabels([f"{a} ({ARCH_NOTE[a]})" for a in archs])
     axes[0].set_ylim(-0.6, len(archs) - 0.4)
     fig.text(0.5 + 0.06, -0.06, "Relative change after fine-tuning (%)", ha="center", va="top", fontsize=7)
-    fig.savefig(OUT / "fig3_B_change.pdf", bbox_inches="tight")
-    fig.savefig(OUT / "fig3_B_change.png", bbox_inches="tight")
+    fig.savefig(OUT / "validation_change.pdf", bbox_inches="tight")
+    fig.savefig(OUT / "validation_change.png", bbox_inches="tight")
     plt.close(fig)
-    print("wrote fig3_A_bars and fig3_B_change (pdf + png)")
+    print("wrote validation_bars and validation_change (pdf + png)")
 
 
 if __name__ == "__main__":

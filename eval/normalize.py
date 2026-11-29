@@ -1,17 +1,15 @@
-"""Shared Kazakh text normalizer for medscribe_asr.
+"""Shared Kazakh text normalizer.
 
 ONE normalizer, used in two places so the cross-model comparison is fair:
-  1. build_shared_corpus.py derives `text_norm` (training target for the
-     normalized-space models: MMS-CTC, OmniASR-normalized).
-  2. eval/ applies it to BOTH references and hypotheses before scoring WER/CER,
+  1. the MMS trainer derives its training targets with it (the CTC vocabulary is
+     lowercase and has no punctuation).
+  2. the benchmarks apply it to BOTH references and hypotheses before scoring WER/CER,
      so Whisper's rich orthography and MMS's bare charset are compared on equal
      footing.
 
 Design: entity-safe. It lowercases and removes punctuation, but PRESERVES digits
 and units (`50 мг` must survive) because the medical metric depends on them.
-It does NOT spell out numbers — that keeps it simple and reversible; the existing
-`dataset_kk_normalized` does expand digits, so exact agreement with it is not
-expected (build_shared_corpus reports the gap as a sanity check).
+It does NOT spell out numbers — that keeps it simple and reversible.
 
 Versioned: bump NORMALIZER_VERSION on any behavior change so frozen results stay
 traceable.

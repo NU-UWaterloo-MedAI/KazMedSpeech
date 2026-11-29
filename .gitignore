@@ -4,6 +4,10 @@ checkpoints/
 final_checkpoints/
 results*/
 logs/
+omniasr_cards/
+paper/figures/*.pdf
+paper/figures/*.png
+paper/figures/validation_stats*.json
 *.parquet
 *.flac
 *.wav

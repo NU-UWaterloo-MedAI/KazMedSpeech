@@ -2,7 +2,7 @@
 """Medical-term error metric over bench predictions (med_test / med_dev slices).
 
 Joins a bench run's preds_med_*.tsv (audio,ref,pred) to the medical manifests via the
-clip filename (test_000123.flac encodes the manifest row), pulls `medical_notations`
+clip filename (e.g. test_000123.flac), pulls `medical_notations`
 (comma-separated surface-form terms, in order of appearance), and computes:
 
   * term_recall / term_error_rate  — PRIMARY: for each reference term occurrence,
@@ -11,7 +11,7 @@ clip filename (test_000123.flac encodes the manifest row), pulls `medical_notati
   * entity_token_wer               — SECONDARY: jiwer word alignment; S+D rate over
     the reference token positions covered by term spans.
 
-Noise guard: LLM-extracted terms that do NOT occur (normalized) in their own reference
+Noise guard: annotated terms that do NOT occur (normalized) in their own reference
 are excluded and counted as `extraction_noise` — models are never penalized for
 annotator paraphrases. Caveat (documented, applies equally to all systems): surface-form
 matching, no lemmatization — correct stem with a different suffix counts as a miss.
@@ -26,18 +26,20 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import os
 from collections import Counter
 from pathlib import Path
 
 import pandas as pd
 
-REPO = Path(__file__).resolve().parents[1]
-RESULTS_ROOT = REPO / "stage1_bench" / "results"
+REPO = Path(__file__).resolve().parents[1]                    # repository root (code)
+ROOT = Path(os.environ.get("KAZMEDSPEECH_ROOT", REPO))        # data, checkpoints and results
+RESULTS_ROOT = ROOT / "stage1_bench" / "results"
 MANIFESTS = {
-    "med_test": REPO / "data" / "medical" / "manifests" / "test.jsonl",
-    "med_dev": REPO / "data" / "medical" / "manifests" / "dev.jsonl",
-    "tts_test_matched": REPO / "data" / "tts" / "manifests" / "test_matched.jsonl",
-    "tts_test_unseen": REPO / "data" / "tts" / "manifests" / "test_unseen_spk.jsonl",
+    "med_test": ROOT / "data" / "medical" / "manifests" / "test.jsonl",
+    "med_dev": ROOT / "data" / "medical" / "manifests" / "dev.jsonl",
+    "tts_test_matched": ROOT / "data" / "tts" / "manifests" / "test_matched.jsonl",
+    "tts_test_unseen": ROOT / "data" / "tts" / "manifests" / "test_unseen_speakers.jsonl",
 }
 
 
@@ -97,7 +99,7 @@ def score_run(run_dir: Path, slices):
                 continue
             # annotations list a term once per mention ("repeats kept"); count_phrase below
             # already counts every occurrence, so each distinct term must be scored once
-            # (fix 2026-10-21: listing-level iteration counted a twice-said term 2x2 times)
+            # (iterating over the listing would count a twice-said term 2x2 times)
             terms = list(dict.fromkeys(terms))
             ref_n, hyp_n = NORM(row["ref"]), NORM(row["pred"])
             ref_toks, hyp_toks = ref_n.split(), hyp_n.split()

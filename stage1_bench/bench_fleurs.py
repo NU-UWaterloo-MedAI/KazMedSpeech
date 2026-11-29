@@ -1,21 +1,28 @@
 #!/usr/bin/env python
-"""Stage-1 FLEURS benchmark for the medscribe Whisper checkpoints — kk / ru / en.
+"""Whisper benchmark: FLEURS (kk / ru / en), the KSC2 development set and the KazMedSpeech splits.
 
-Based on whisper_collection/bench/inference_fleurs.py, adapted:
-  * 3 languages (kk, ru, en) — matches the Stage-1 training mix.
+  * FLEURS in 3 languages (kk, ru, en), the languages of the Kazakh-baseline training mix.
   * BATCHED inference (--batch-size, default 16) — Whisper pads all inputs to 30 s
     of mel frames, so batch generate is safe and much faster than per-file.
   * MULTI-GPU: one worker process per visible GPU (--gpus to cap); each loads the
     model once and handles its shard of all languages. Single-GPU/CPU runs inline.
-  * computes WER/CER here (raw + normalized via medscribe_asr/eval/normalize.py, the
+  * computes WER/CER here (raw + normalized via eval/normalize.py, the
     SAME normalizer all three models are scored with).
   * per-language predictions TSV + summary.json/csv into stage1_bench/results/<run>/.
   * HF token from env (HF_TOKEN), no hardcoded secrets.
 
-FLEURS here is the frozen TEST — never trained or early-stopped on.
-By default the language token is NOT forced (same as the original script, so numbers
-stay comparable with the earlier benchmark_results_wide.csv baselines); pass
---force-language to condition generation on each test set's language.
+FLEURS is a test set only here — never trained or early-stopped on.
+By default the language token is NOT forced; pass --force-language to condition
+generation on each test set's language.
+
+Slices (paths: see "Paths" in the README):
+  kk / ru / en       FLEURS test sets: $BENCH_ASSETS/test_tsv/val_test_{kaz_kaz,rus_rus,eng_eng}.tsv
+                     (columns `audio`, `text`), audio at $BENCH_ASSETS/test/<parent dir>/<file>
+  kk_ksc2dev         $STAGE1_MANIFEST_DIR/dev_asr_kk_ksc2.json, audio under $STAGE1_AUDIO_ROOT
+  med_test, med_dev  data/medical/manifests/{test,dev}.jsonl (scripts/extract_medical_dataset.py)
+  tts_test_matched, tts_test_unseen
+                     data/tts/manifests/{test_matched,test_unseen_speakers}.jsonl
+                     (scripts/extract_tts_dataset.py); opt-in via --langs
 
 Usage:
   python bench_fleurs.py --checkpoint /path/to/checkpoint-XXXX
@@ -33,29 +40,30 @@ from pathlib import Path
 
 import pandas as pd
 
-REPO = Path(__file__).resolve().parents[1]                    # .../medscribe_asr
-BENCH_ASSETS = Path("/scratch/rakhat_meiramov/whisper_collection/bench")
+REPO = Path(__file__).resolve().parents[1]                    # repository root (code)
+ROOT = Path(os.environ.get("KAZMEDSPEECH_ROOT", REPO))        # data, checkpoints and results
+BENCH_ASSETS = Path(os.environ.get("BENCH_ASSETS", ROOT / "data" / "bench"))   # FLEURS test sets
 TEST_TSV_PATH = BENCH_ASSETS / "test_tsv"
 BASE_AUDIO_PATH = BENCH_ASSETS / "test"
 
-DEFAULT_CHECKPOINT = "/scratch/rakhat_meiramov/medscribe_asr/checkpoints/whisper_kk_stage1_clean"
+DEFAULT_CHECKPOINT = "openai/whisper-large-v3-turbo"
 
 LANG_TSV = {
     "kk": "val_test_kaz_kaz.tsv",
     "ru": "val_test_rus_rus.tsv",
     "en": "val_test_eng_eng.tsv",
 }
-# extra slice: in-domain KSC2 dev (code-switch) — mirrors bench_omniasr_fleurs.py
-KSC2_DEV_JSON = Path("/data/rakhat_meiramov/Fixed_JSON_rebalanced/dev_asr_kk_ksc2.json")
-KSC2_AUDIO_ROOT = Path("/scratch/rakhat_meiramov/asr")
+# extra slice: KSC2 development set (stage-1 manifest, audio paths relative to STAGE1_AUDIO_ROOT)
+KSC2_DEV_JSON = Path(os.environ.get("STAGE1_MANIFEST_DIR", ROOT / "data" / "stage1" / "manifests")) / "dev_asr_kk_ksc2.json"
+KSC2_AUDIO_ROOT = Path(os.environ.get("STAGE1_AUDIO_ROOT", ROOT / "data" / "stage1" / "audio"))
 # medical slices: extracted manifests with ABSOLUTE audio paths (see extract_medical_dataset.py)
 MED_MANIFESTS = {
-    "med_test": Path("/scratch/rakhat_meiramov/medscribe_asr/data/medical/manifests/test.jsonl"),
-    "med_dev": Path("/scratch/rakhat_meiramov/medscribe_asr/data/medical/manifests/dev.jsonl"),
+    "med_test": ROOT / "data" / "medical" / "manifests" / "test.jsonl",
+    "med_dev": ROOT / "data" / "medical" / "manifests" / "dev.jsonl",
 }
-TTS_MANIFESTS = {   # synthetic pharma TTS test splits (RakhatM/kk-ru-pharma-tts); opt-in via --langs
-    "tts_test_matched": Path("/scratch/rakhat_meiramov/medscribe_asr/data/tts/manifests/test_matched.jsonl"),
-    "tts_test_unseen": Path("/scratch/rakhat_meiramov/medscribe_asr/data/tts/manifests/test_unseen_spk.jsonl"),
+TTS_MANIFESTS = {   # test splits of the synthetic subset; opt-in via --langs
+    "tts_test_matched": ROOT / "data" / "tts" / "manifests" / "test_matched.jsonl",
+    "tts_test_unseen": ROOT / "data" / "tts" / "manifests" / "test_unseen_speakers.jsonl",
 }
 MED_MANIFESTS.update(TTS_MANIFESTS)
 ALL_SLICES = list(LANG_TSV) + ["kk_ksc2dev", "med_test", "med_dev"]
@@ -191,7 +199,7 @@ def main():
     ap.add_argument("--batch-size", type=int, default=16)
     ap.add_argument("--gpus", type=int, default=0, help="max GPUs to use (0 = all visible)")
     ap.add_argument("--limit", type=int, default=0, help="cap utts per language (smoke test)")
-    ap.add_argument("--out", default=str(REPO / "stage1_bench" / "results"))
+    ap.add_argument("--out", default=str(ROOT / "stage1_bench" / "results"))
     args = ap.parse_args()
 
     import torch

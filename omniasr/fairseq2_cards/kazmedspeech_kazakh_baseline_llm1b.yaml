@@ -1,0 +1,9 @@
+# O1 = OmniASR LLM-1B-v2 after stage 1 (KSC2 + ru/en rehearsal, best step_8000), FSDP shards
+# consolidated with scripts/consolidate_omniasr_ckpt.py. Initialisation of the O3v3 run.
+# Template: scripts/launch_medical_v3.sh fills in the data root (the placeholder below) and
+# exposes the result to fairseq2 through FAIRSEQ2_USER_ASSET_DIR.
+name: kazmedspeech_kazakh_baseline_llm1b
+model_family: wav2vec2_llama
+model_arch: 1b_v2
+checkpoint: @KAZMEDSPEECH_ROOT@/final_checkpoints/O1_stage1/consolidated.pt
+tokenizer_ref: omniASR_tokenizer_written_v2

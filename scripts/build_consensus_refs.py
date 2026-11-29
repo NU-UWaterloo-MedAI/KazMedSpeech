@@ -21,14 +21,16 @@ Outputs (same format/order as {dev,test}.jsonl):
 """
 import importlib.util
 import json
+import os
 import statistics
 from collections import Counter
 from pathlib import Path
 
 from rapidfuzz.distance import Levenshtein
 
-R = Path("/scratch/rakhat_meiramov/medscribe_asr")
-MAN = R / "data" / "medical" / "manifests"
+REPO = Path(__file__).resolve().parents[1]                    # repository root (code)
+ROOT = Path(os.environ.get("KAZMEDSPEECH_ROOT", REPO))        # data, checkpoints and results
+MAN = ROOT / "data" / "medical" / "manifests"
 ANN = ["moderator1", "moderator3", "moderator4"]
 TIEBREAK = "moderator4"
 
@@ -40,8 +42,8 @@ def load(path, name):
     return mod
 
 
-adj = load(R / "scripts" / "build_adjudicated_refs.py", "adj")
-NORM = load(R / "eval" / "normalize.py", "nrm").normalize_kk
+adj = load(REPO / "scripts" / "build_adjudicated_refs.py", "adj")
+NORM = load(REPO / "eval" / "normalize.py", "nrm").normalize_kk
 
 
 def as_bool(x):

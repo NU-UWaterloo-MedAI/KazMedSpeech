@@ -1,7 +1,7 @@
 #!/usr/bin/env python
-"""Assemble the OmniASR Stage-1 dataset root (kk+ru+en, KSC2-dev validation).
+"""Assemble the OmniASR Stage-1 (Kazakh baseline) dataset root (kk+ru+en, KSC2-dev validation).
 
-Creates medscribe_asr/data/omniasr_stage1/version=0/ with:
+Creates $KAZMEDSPEECH_ROOT/data/omniasr_stage1/version=0/ with:
   corpus=kk/split=train   -> hardlinks to existing KSC2 parquet (orthographic)
   corpus=ru/split={train,dev}, corpus=en/split={train,dev} -> hardlinks
   corpus=kk/split=dev     -> BUILT from dev_asr_kk_ksc2.json (597 utts) — replaces
@@ -9,11 +9,16 @@ Creates medscribe_asr/data/omniasr_stage1/version=0/ with:
 plus medscribe_stage1_distribution.tsv (mixture weights: kk 1308.3 / ru 250 / en 200
 = Whisper's 74/14/11 rehearsal mix; sampler weight = (hours/total)^beta).
 
-Encoding of the new dev parquet mirrors prepare_parquet.py exactly:
-torchaudio -> mono -> 16k -> FLAC bytes; schema text/audio_bytes(list<int8>)/audio_size.
+Encoding of the new dev parquet mirrors the existing partitions:
+mono -> 16k -> FLAC bytes; schema text/audio_bytes(list<int8>)/audio_size.
 
-Run:  /scratch/rakhat_meiramov/asr_exploration/omniasr/.venv/bin/python \
-        medscribe_asr/scripts/build_omniasr_stage1_dataset.py
+The existing partitions are our stage-1 corpora (KSC2 and the Russian and English sets) in the
+omnilingual-asr mixture-parquet layout. They are third-party data and are not redistributed;
+point $OMNIASR_STAGE1_SRC at your own copy (default: data/omniasr_stage1_src/version=0). The
+KSC2 dev manifest and its audio are read from $STAGE1_MANIFEST_DIR and $STAGE1_AUDIO_ROOT
+(see "Paths" in the README).
+
+Run (omnilingual-asr environment):  python scripts/build_omniasr_stage1_dataset.py
 """
 from __future__ import annotations
 
@@ -26,10 +31,12 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-SRC_ROOT = Path("/scratch/rakhat_meiramov/asr_exploration/omniasr/dataset/version=0")
-OUT_ROOT = Path("/scratch/rakhat_meiramov/medscribe_asr/data/omniasr_stage1/version=0")
-DEV_JSON = Path("/data/rakhat_meiramov/Fixed_JSON_rebalanced/dev_asr_kk_ksc2.json")
-AUDIO_ROOT = Path("/scratch/rakhat_meiramov/asr")
+REPO = Path(__file__).resolve().parents[1]                    # repository root (code)
+ROOT = Path(os.environ.get("KAZMEDSPEECH_ROOT", REPO))        # data, checkpoints and results
+SRC_ROOT = Path(os.environ.get("OMNIASR_STAGE1_SRC", ROOT / "data" / "omniasr_stage1_src" / "version=0"))
+OUT_ROOT = ROOT / "data" / "omniasr_stage1" / "version=0"
+DEV_JSON = Path(os.environ.get("STAGE1_MANIFEST_DIR", ROOT / "data" / "stage1" / "manifests")) / "dev_asr_kk_ksc2.json"
+AUDIO_ROOT = Path(os.environ.get("STAGE1_AUDIO_ROOT", ROOT / "data" / "stage1" / "audio"))
 TARGET_SR = 16000
 
 # (corpus, split) partitions to hardlink from the existing dataset
@@ -55,7 +62,7 @@ def link_partition(corpus: str, split: str, language: str) -> int:
         if target.exists():
             continue
         try:
-            os.link(p, target)          # hardlink (same /scratch fs)
+            os.link(p, target)          # hardlink (same file system)
         except OSError:
             target.symlink_to(p)        # cross-device fallback
         n += 1
@@ -63,7 +70,7 @@ def link_partition(corpus: str, split: str, language: str) -> int:
 
 
 def build_ksc2_dev():
-    # soundfile instead of torchaudio: this venv's torchaudio 2.8 requires torchcodec.
+    # soundfile instead of torchaudio (recent torchaudio needs torchcodec for decoding).
     # FLAC is FLAC — the fairseq2 loader decodes the container regardless of encoder.
     import soundfile as sf
     from scipy.signal import resample_poly
@@ -83,7 +90,7 @@ def build_ksc2_dev():
         if sr != TARGET_SR:
             wav = resample_poly(wav, TARGET_SR, sr).astype(np.float32)
         n = len(wav)
-        if n < 8000 or n > 960_000:     # same bounds as prepare_parquet.py
+        if n < 8000 or n > 960_000:     # same bounds as the existing partitions
             skipped += 1
             continue
         buf = io.BytesIO()

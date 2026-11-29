@@ -1,6 +1,8 @@
-"""medscribe Stage-1 (MMS): finetune facebook/mms-1b-all's KAZ ADAPTER on KSC2.
+"""MMS trainer. Stage 1 (Kazakh baseline): finetune facebook/mms-1b-all on KSC2, either its KAZ
+ADAPTER only (FINETUNE_MODE=adapter, the default) or the full model (FINETUNE_MODE=full, used for
+the Kazakh baseline and the KazMedSpeech fine-tuning; see scripts/launch_medical_v3.sh).
 
-Design (see project notes):
+Design of the adapter mode:
   * Starts from the PRETRAINED kaz adapter (base bench: FLEURS kk 14.86 / ksc2dev 28.1
     norm-WER) — no init_adapter_layers(), we adapt, not retrain.
   * Freezes the wav2vec2 body; trains adapter layers + CTC head only (~2% of params).
@@ -10,7 +12,7 @@ Design (see project notes):
     Cyrillic+Latin+digits; orthographic labels would map uppercase to <unk>.
   * Length-grouped batches from manifest durations (no audio loading for lengths).
 
-Launch (whisper conda env), env-overridable like the Whisper trainer:
+Launch, env-overridable like the Whisper trainer (paths: see "Paths" in the README):
   LR=3e-4 EPOCHS=1 BATCH_SIZE=8 OUTPUT_DIR=... torchrun --standalone --nproc_per_node=8 \
       train_kk_stage1_mms.py
 
@@ -40,7 +42,11 @@ from transformers import (
 )
 from transformers.trainer_pt_utils import LengthGroupedSampler
 
-REPO = Path(__file__).resolve().parents[1]
+REPO = Path(__file__).resolve().parents[1]                    # repository root (code)
+ROOT = os.environ.get("KAZMEDSPEECH_ROOT", str(REPO))         # data, checkpoints and results
+STAGE1_MANIFEST_DIR = os.environ.get("STAGE1_MANIFEST_DIR", f"{ROOT}/data/stage1/manifests")
+STAGE1_AUDIO_ROOT = os.environ.get("STAGE1_AUDIO_ROOT", f"{ROOT}/data/stage1/audio")
+STAGE1_AUDIO_ROOT_ALT = os.environ.get("STAGE1_AUDIO_ROOT_ALT", "")   # optional second copy of the audio tree
 
 
 def load_normalizer():
@@ -62,7 +68,7 @@ class KSC2CTCDataset(Dataset):
     utts whose text falls outside the vocab (e.g. French accents in the en set — <unk>).
     """
 
-    AUDIO_ROOT = "/scratch/rakhat_meiramov/asr/"
+    AUDIO_ROOT = STAGE1_AUDIO_ROOT.rstrip("/") + "/"
 
     def __init__(self, json_files, processor, min_dur=1.0, max_dur=30.0, allowed_chars=None):
         self.processor = processor
@@ -110,8 +116,8 @@ class KSC2CTCDataset(Dataset):
                 path = alp
             else:
                 path = self.AUDIO_ROOT + alp
-                if not os.path.exists(path):
-                    path = "/data/rakhat_meiramov/" + alp   # same fallback as prepare_parquet
+                if not os.path.exists(path) and STAGE1_AUDIO_ROOT_ALT:
+                    path = os.path.join(STAGE1_AUDIO_ROOT_ALT, alp)
             audio, _ = librosa.load(path, sr=16000, mono=True)
             input_values = self.processor(
                 audio, sampling_rate=16000).input_values[0]
@@ -185,11 +191,11 @@ def main():
     EVAL_STEPS = int(os.environ.get("EVAL_STEPS", 1000))
     OUTPUT_DIR = os.environ.get(
         "OUTPUT_DIR",
-        f"/scratch/rakhat_meiramov/medscribe_asr/checkpoints/mms_kaz_{FINETUNE_MODE}_stage1")
+        f"{ROOT}/checkpoints/mms_kaz_{FINETUNE_MODE}_stage1")
     RUN_NAME = os.environ.get("RUN_NAME", f"mms-kaz-{FINETUNE_MODE}-lr{LR:.0e}")
     WANDB_PROJECT = os.environ.get("WANDB_PROJECT", "medscribe-kk-stage1")
-    DATA_DIR = "/data/rakhat_meiramov/Fixed_JSON_rebalanced"
-    MANIFESTS = "/scratch/rakhat_meiramov/medscribe_asr/data/manifests"
+    DATA_DIR = STAGE1_MANIFEST_DIR
+    MANIFESTS = f"{ROOT}/data/manifests"
     # adapter mode: kk only (rehearsal pointless — other adapters preserve ru/en).
     # full mode: kk + capped ru/en (the SAME files Whisper trained on) through the kaz
     # head/vocab — mirrors the other models' anti-forgetting mix; keeps embedded

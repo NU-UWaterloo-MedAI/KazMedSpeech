@@ -1,25 +1,24 @@
 #!/usr/bin/env python
-"""OmniASR benchmark on the medscribe frozen eval — FLEURS kk/ru/en + KSC2 dev.
+"""OmniASR benchmark: FLEURS kk/ru/en, the KSC2 development set and the KazMedSpeech splits.
 
-Purpose: decide the B-baseline for the OmniASR leg — is omniASR_LLM_1B_v2 already
-Kazakh-competent out of the box (skip Stage-1 finetuning), or does it lag Whisper's
-Stage-1 checkpoint? Scores with the SAME shared normalizer as bench_fleurs.py, so
-numbers are directly comparable across all three models.
+Scores with the SAME shared normalizer as bench_fleurs.py, so numbers are directly
+comparable across all three models.
 
-Slices:
-  kk / ru / en  : FLEURS test TSVs (same as the Whisper bench)
-  kk_ksc2dev    : dev_asr_kk_ksc2.json (in-domain KSC2 + code-switch; the slice that
-                  actually settles the skip-Stage-1 question)
+Slices (bench_fleurs.py lists where each one is read from):
+  kk / ru / en       : FLEURS test TSVs (same as the Whisper bench)
+  kk_ksc2dev         : dev_asr_kk_ksc2.json (KSC2 development set)
+  med_test, med_dev  : KazMedSpeech recorded subset
 
 Speed: one worker process per visible GPU (--gpus to cap), duration-sorted batches
 (autoregressive decode runs until the longest utt in a batch finishes — sorting cuts
 the padding waste), and the pipeline's internal batch_size passed through.
 
-Run in the OmniASR uv venv (omniasr/.venv — has omnilingual_asr installed):
-  /scratch/rakhat_meiramov/asr_exploration/omniasr/.venv/bin/python bench_omniasr_fleurs.py \
-      --model omniASR_LLM_1B_v2 --batch-size 16
+Run in the OmniASR environment (omnilingual_asr installed):
+  python bench_omniasr_fleurs.py --model omniASR_LLM_1B_v2 --batch-size 16
+  # fine-tuned weights: add --checkpoint <consolidated.pt> --tag <results dir name>
   # 7B reference row: --model omniASR_LLM_7B_v2 --batch-size 2
-CUDA_VISIBLE_DEVICES picks the GPUs (e.g. =0,2,3); all model cards are cached.
+CUDA_VISIBLE_DEVICES picks the GPUs (e.g. =0,2,3). FAIRSEQ2_CACHE_DIR, if set, is where
+fairseq2 keeps the downloaded base models.
 """
 from __future__ import annotations
 
@@ -30,22 +29,20 @@ import os
 import time
 from pathlib import Path
 
-FAIRSEQ2_CACHE = "/scratch/rakhat_meiramov/asr_exploration/omniasr/fairseq2_cache"
-os.environ.setdefault("FAIRSEQ2_CACHE_DIR", FAIRSEQ2_CACHE)
-
-REPO = Path(__file__).resolve().parents[1]                    # .../medscribe_asr
-BENCH_ASSETS = Path("/scratch/rakhat_meiramov/whisper_collection/bench")
+REPO = Path(__file__).resolve().parents[1]                    # repository root (code)
+ROOT = Path(os.environ.get("KAZMEDSPEECH_ROOT", REPO))        # data, checkpoints and results
+BENCH_ASSETS = Path(os.environ.get("BENCH_ASSETS", ROOT / "data" / "bench"))   # FLEURS test sets
 TEST_TSV_PATH = BENCH_ASSETS / "test_tsv"
 BASE_AUDIO_PATH = BENCH_ASSETS / "test"
-KSC2_DEV_JSON = Path("/data/rakhat_meiramov/Fixed_JSON_rebalanced/dev_asr_kk_ksc2.json")
-KSC2_AUDIO_ROOT = Path("/scratch/rakhat_meiramov/asr")
+KSC2_DEV_JSON = Path(os.environ.get("STAGE1_MANIFEST_DIR", ROOT / "data" / "stage1" / "manifests")) / "dev_asr_kk_ksc2.json"
+KSC2_AUDIO_ROOT = Path(os.environ.get("STAGE1_AUDIO_ROOT", ROOT / "data" / "stage1" / "audio"))
 
 MAX_AUDIO_S = 39.0     # OmniASR hard cap is 40 s
 
 FLEURS_TSV = {"kk": "val_test_kaz_kaz.tsv", "ru": "val_test_rus_rus.tsv", "en": "val_test_eng_eng.tsv"}
 MED_MANIFESTS = {
-    "med_test": Path("/scratch/rakhat_meiramov/medscribe_asr/data/medical/manifests/test.jsonl"),
-    "med_dev": Path("/scratch/rakhat_meiramov/medscribe_asr/data/medical/manifests/dev.jsonl"),
+    "med_test": ROOT / "data" / "medical" / "manifests" / "test.jsonl",
+    "med_dev": ROOT / "data" / "medical" / "manifests" / "dev.jsonl",
 }
 LANG_CODE = {"kk": "kaz_Cyrl", "ru": "rus_Cyrl", "en": "eng_Latn", "kk_ksc2dev": "kaz_Cyrl",
              "med_test": "kaz_Cyrl", "med_dev": "kaz_Cyrl"}
@@ -59,7 +56,7 @@ def load_normalizer():
 
 
 def wer_cer(refs, hyps):
-    # jiwer directly: this venv can't import `evaluate` (broken torchvision), and
+    # jiwer directly, so the omnilingual-asr environment does not need `evaluate`;
     # evaluate's wer metric wraps jiwer anyway — identical numbers (verified).
     import jiwer
     wer = jiwer.wer(refs, hyps) * 100
@@ -147,7 +144,6 @@ def run_shard(model_card, items, batch_size, use_lang, tag="", ckpt_path=None):
 def _worker(rank, physical_gpu, model_card, items, batch_size, use_lang, tmp_dir, ckpt_path):
     # must run before torch/fairseq2 import in this process
     os.environ["CUDA_VISIBLE_DEVICES"] = physical_gpu
-    os.environ["FAIRSEQ2_CACHE_DIR"] = FAIRSEQ2_CACHE
     import pandas as pd
     rows = run_shard(model_card, items, batch_size, use_lang,
                      tag=f"gpu{physical_gpu}:", ckpt_path=ckpt_path)
@@ -182,7 +178,7 @@ def main():
     ap.add_argument("--no-lang", action="store_true",
                     help="skip language conditioning (auto for CTC model cards)")
     ap.add_argument("--limit", type=int, default=0, help="cap utts per slice (smoke test)")
-    ap.add_argument("--out", default=str(REPO / "stage1_bench" / "results"))
+    ap.add_argument("--out", default=str(ROOT / "stage1_bench" / "results"))
     args = ap.parse_args()
 
     import pandas as pd

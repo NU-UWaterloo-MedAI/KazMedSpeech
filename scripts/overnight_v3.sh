@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Unattended queue on one node: for each run ID, train then bench; continue past failures.
 # usage: overnight_v3.sh M3v3 O3v3 M2v3 O2v3
-# Progress: logs/overnight_v3/status.txt (one line per event; ends with "ALL DONE").
-K=/scratch/rakhat_meiramov/medscribe_asr/scripts
-LOGD=/scratch/rakhat_meiramov/medscribe_asr/logs/overnight_v3
+# Progress: $KAZMEDSPEECH_ROOT/logs/overnight_v3/status.txt (one line per event; ends with "ALL DONE").
+K="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LOGD="${KAZMEDSPEECH_ROOT:-$(dirname "$K")}/logs/overnight_v3"
 mkdir -p "$LOGD"
 STATUS="$LOGD/status.txt"
 say() { echo "$(date '+%F %T') $*" >> "$STATUS"; }
