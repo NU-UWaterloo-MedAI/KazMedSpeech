@@ -172,7 +172,7 @@ Three further points apply when comparing new runs with the paper.
 ## License
 
 The code is released under the MIT License (see `LICENSE`). The dataset is released separately
-under CC BY-NC 4.0.
+under CC BY 4.0.
 
 ## Citation
 
